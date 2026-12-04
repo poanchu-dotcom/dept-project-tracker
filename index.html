@@ -1,0 +1,1899 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>部門機種與專案進度追蹤系統</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts (Noto Sans TC & Inter) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- 引入 Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* 自訂捲軸美化 */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        /* 簡報模式列印專用樣式 */
+        @media print {
+            body * { visibility: hidden; }
+            #presentationOverlay, #presentationOverlay * { visibility: visible; }
+            #presentationOverlay {
+                position: absolute !important;
+                left: 0 !important;
+                top: 0 !important;
+                width: 100% !important;
+                background: #ffffff !important;
+            }
+            #presTopBar, #presBottomBar { display: none !important; }
+            .print-slide-page {
+                page-break-after: always;
+                break-after: page;
+                margin-bottom: 24px;
+                border: 1px solid #e2e8f0 !important;
+                box-shadow: none !important;
+            }
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- 頂部導覽列 (Top Navigation Bar) -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:h-16 flex flex-wrap items-center justify-between gap-2">
+            <!-- 系統 Logo 與標題 + 雲端連線狀態燈號 -->
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="bg-indigo-600 text-white p-2 rounded-xl shadow-sm shrink-0">
+                    <i data-lucide="layers" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                        <h1 class="text-sm sm:text-lg font-bold text-slate-900 tracking-tight truncate">部門機種與專案進度追蹤系統</h1>
+                        <button type="button" id="cloudSyncBadge" onclick="openDbConfigModal()" title="點擊設定 Google 試算表資料庫連線" class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0 cursor-pointer hover:opacity-85 transition">
+                            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                            <span>載入中...</span>
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-slate-500 hidden sm:block">NPI / R&D Google 試算表多人即時協作看板與變更履歷中心</p>
+                </div>
+            </div>
+
+            <!-- 右側功能區：操作者切換、一鍵生成簡報、手動同步、資料庫設定、重置資料 -->
+            <div class="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                <!-- 目前操作者選擇器 (區分主管與工程師) -->
+                <div class="flex items-center gap-1.5 bg-slate-100 px-2.5 py-2 sm:py-1.5 rounded-xl border border-slate-200 flex-1 sm:flex-initial">
+                    <i data-lucide="user-check" class="w-4 h-4 text-indigo-600 shrink-0"></i>
+                    <span class="text-xs text-slate-500 hidden md:inline">操作者：</span>
+                    <select id="currentOperatorSelect" onchange="handleOperatorChange()" class="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer w-full sm:w-auto">
+                        <optgroup label="1. 主管">
+                            <option value="柏安">柏安 (主管)</option>
+                            <option value="學翰">學翰 (主管)</option>
+                            <option value="琮凱">琮凱 (主管)</option>
+                        </optgroup>
+                        <optgroup id="engineerOptGroup" label="2. 工程師">
+                            <option value="文豪" selected>文豪 (工程師)</option>
+                            <option value="柏元">柏元 (工程師)</option>
+                            <option value="泰鈺">泰鈺 (工程師)</option>
+                            <option value="欣琳">欣琳 (工程師)</option>
+                        </optgroup>
+                        <option value="custom">+ 新增工程師人員...</option>
+                    </select>
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <!-- 一鍵生成簡報按鈕 -->
+                    <button type="button" onclick="openPresentationMode()" class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-[0.98] px-3.5 py-2 rounded-xl transition shadow-sm cursor-pointer">
+                        <i data-lucide="presentation" class="w-4 h-4"></i>
+                        <span>生成簡報</span>
+                    </button>
+
+                    <!-- 手動同步最新資料 -->
+                    <button type="button" id="btnManualSync" onclick="manualSyncFromCloud()" class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition" title="立即從 Google 試算表同步最新資料">
+                        <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                    </button>
+
+                    <!-- Google 試算表資料庫設定 -->
+                    <button type="button" onclick="openDbConfigModal()" class="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-xl transition" title="設定 Google 試算表資料庫連線">
+                        <i data-lucide="database" class="w-4 h-4"></i>
+                    </button>
+
+                    <!-- 重置測試資料按鈕 -->
+                    <button type="button" onclick="confirmResetDemoData(event)" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition" title="重置回預設範例資料">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主要內容區 (Main Content Area) -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-4 sm:space-y-6">
+
+        <!-- 1. 頂部關鍵指標卡片 (KPI Summary Cards) -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+            <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+                <div>
+                    <p class="text-[11px] sm:text-xs font-medium text-slate-500">進行中機種 / 專案</p>
+                    <p id="kpiTotalProjects" class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">0</p>
+                </div>
+                <div class="p-2.5 sm:p-3 bg-indigo-50 text-indigo-600 rounded-xl">
+                    <i data-lucide="folder-kanban" class="w-5 h-5"></i>
+                </div>
+            </div>
+
+            <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+                <div>
+                    <p class="text-[11px] sm:text-xs font-medium text-slate-500">整體平均進度</p>
+                    <p id="kpiAvgProgress" class="text-xl sm:text-2xl font-bold text-indigo-600 mt-1">0%</p>
+                </div>
+                <div class="p-2.5 sm:p-3 bg-sky-50 text-sky-600 rounded-xl">
+                    <i data-lucide="trending-up" class="w-5 h-5"></i>
+                </div>
+            </div>
+
+            <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+                <div>
+                    <p class="text-[11px] sm:text-xs font-medium text-slate-500">未完成工作項目</p>
+                    <p id="kpiActiveTasks" class="text-xl sm:text-2xl font-bold text-amber-600 mt-1">0</p>
+                </div>
+                <div class="p-2.5 sm:p-3 bg-amber-50 text-amber-600 rounded-xl">
+                    <i data-lucide="clock" class="w-5 h-5"></i>
+                </div>
+            </div>
+
+            <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
+                <div>
+                    <p class="text-[11px] sm:text-xs font-medium text-slate-500">已逾期 (Delay) 警示</p>
+                    <p id="kpiOverdueTasks" class="text-xl sm:text-2xl font-bold text-rose-600 mt-1">0</p>
+                </div>
+                <div class="p-2.5 sm:p-3 bg-rose-50 text-rose-600 rounded-xl">
+                    <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                </div>
+            </div>
+        </section>
+
+        <!-- 2. 分頁切換列與主要動作按鈕 -->
+        <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3 sm:pb-4">
+            <div class="grid grid-cols-2 sm:flex items-center gap-1.5 bg-slate-200/70 p-1 rounded-xl w-full sm:w-fit">
+                <button type="button" id="tabBtnProjects" onclick="switchMainTab('projects')" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-sm transition">
+                    <i data-lucide="list-todo" class="w-4 h-4"></i>
+                    <span>機種與專案進度</span>
+                </button>
+                <button type="button" id="tabBtnHistory" onclick="switchMainTab('history')" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition">
+                    <i data-lucide="history" class="w-4 h-4"></i>
+                    <span>變更履歷查詢</span>
+                    <span id="historyBadgeCount" class="ml-0.5 bg-slate-300 text-slate-700 text-[10px] px-1.5 py-0.5 rounded-full">0</span>
+                </button>
+            </div>
+
+            <div id="projectTabActions" class="flex items-center gap-2">
+                <button type="button" onclick="openAddProjectModal()" class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] px-4 py-3 sm:py-2.5 rounded-xl shadow-xs transition">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    <span>新增機種 / 專案</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- 視圖 A：機種與專案進度追蹤列表 (View Projects) -->
+        <section id="viewProjects" class="space-y-4">
+            <!-- 篩選與搜尋工具列 -->
+            <div class="bg-white p-3 sm:p-3.5 rounded-2xl border border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
+                <div class="relative flex-1">
+                    <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" id="filterProjectKeyword" oninput="renderProjectsList()" placeholder="搜尋機種代號、專案名稱、工作或負責人員..." class="w-full pl-9 pr-4 py-2.5 sm:py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-indigo-500 transition">
+                </div>
+                <div class="flex items-center gap-2">
+                    <select id="filterTaskStatus" onchange="renderProjectsList()" class="w-full sm:w-auto text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 sm:py-2 text-slate-700 focus:outline-none focus:border-indigo-500">
+                        <option value="all">全部工作狀態</option>
+                        <option value="incomplete">僅看未完成</option>
+                        <option value="overdue">僅看已逾期 (Delay)</option>
+                        <option value="completed">僅看已完成</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- 專案卡片容器 (支援手機版卡片展開與電腦版表格) -->
+            <div id="projectsContainer" class="space-y-4 sm:space-y-5"></div>
+        </section>
+
+        <!-- 視圖 B：變更履歷查詢中心 (View History Logs) -->
+        <section id="viewHistory" class="hidden space-y-4">
+            <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-bold text-slate-900">部門專案異動與工作履歷時間軸</h2>
+                        <p class="text-xs text-slate-500 mt-0.5">雲端即時記錄每次新增、進度調整、交期變更與結案備註，全體同仁同步可見</p>
+                    </div>
+                    <button type="button" onclick="exportHistoryCSV()" class="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3.5 py-2.5 sm:py-2 rounded-xl transition w-full sm:w-fit">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>匯出 CSV 履歷報表</span>
+                    </button>
+                </div>
+
+                <!-- 履歷關鍵字搜尋 -->
+                <div class="relative">
+                    <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" id="filterHistoryKeyword" oninput="renderHistoryLogs()" placeholder="輸入機種名稱、工作項目、異動人員或備註關鍵字進行過濾..." class="w-full pl-9 pr-4 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-indigo-500">
+                </div>
+
+                <!-- 履歷時間軸列表 -->
+                <div id="historyTimelineContainer" class="space-y-3 pt-2"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 彈窗 1：新增機種 / 專案 Modal -->
+    <div id="modalAddProject" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-slate-100 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 class="text-base font-bold text-slate-900">新增機種與專案</h3>
+                <button type="button" onclick="closeModal('modalAddProject')" class="text-slate-400 hover:text-slate-600 p-2 rounded-xl">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <form id="formAddProject" onsubmit="handleCreateProject(event)" class="space-y-3.5">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">機種名稱 / 客戶料號 *</label>
+                    <input type="text" id="inputModelName" required placeholder="例如：MIM-8820 摺疊轉軸主體" class="w-full text-sm sm:text-xs px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">專案階段 / 開發代號 *</label>
+                    <input type="text" id="inputProjectName" required placeholder="例如：T1 試模與燒結尺寸收斂" class="w-full text-sm sm:text-xs px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">專案負責人 (Owner) *</label>
+                    <input type="text" id="inputProjectOwner" required placeholder="例如：文豪" class="w-full text-sm sm:text-xs px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                </div>
+                <div class="grid grid-cols-2 sm:flex justify-end gap-2 pt-3">
+                    <button type="button" onclick="closeModal('modalAddProject')" class="px-4 py-3 sm:py-2 text-xs font-semibold text-slate-600 bg-slate-100 sm:bg-transparent hover:bg-slate-100 rounded-xl">取消</button>
+                    <button type="submit" class="px-4 py-3 sm:py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs">建立並同步試算表</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 彈窗 2：新增 / 編輯工作項目與進度更新 Modal -->
+    <div id="modalTaskEditor" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-100 space-y-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div class="min-w-0 pr-2">
+                    <h3 id="taskModalTitle" class="text-base font-bold text-slate-900">更新工作項目與進度</h3>
+                    <p id="taskModalSubtitle" class="text-xs text-slate-500 mt-0.5 truncate"></p>
+                </div>
+                <button type="button" onclick="closeModal('modalTaskEditor')" class="text-slate-400 hover:text-slate-600 p-2 rounded-xl shrink-0">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <form id="formTaskEditor" onsubmit="handleSaveTask(event)" class="space-y-3.5">
+                <input type="hidden" id="editProjectId">
+                <input type="hidden" id="editTaskId">
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">工作項目內容 *</label>
+                    <input type="text" id="inputTaskName" required placeholder="例如：DFM 評估與模流分析報告" class="w-full text-sm sm:text-xs px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">執行人員 *</label>
+                        <input type="text" id="inputTaskAssignee" required class="w-full text-sm sm:text-xs px-3.5 py-2.5 sm:py-2 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">起始時間 *</label>
+                        <input type="date" id="inputTaskStartDate" required class="w-full text-sm sm:text-xs px-3.5 py-2.5 sm:py-2 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">預計完成時間 *</label>
+                        <input type="date" id="inputTaskDueDate" required class="w-full text-sm sm:text-xs px-3.5 py-2.5 sm:py-2 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+                    </div>
+                </div>
+
+                <div class="bg-slate-50 p-3.5 sm:p-4 rounded-xl border border-slate-200 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <label class="text-xs font-semibold text-slate-700">目前進度百分比</label>
+                        <span id="progressDisplayVal" class="text-base sm:text-sm font-bold text-indigo-600">0%</span>
+                    </div>
+                    <input type="range" id="inputTaskProgress" min="0" max="100" step="5" value="0" oninput="handleProgressSlider(this.value)" class="w-full h-2.5 accent-indigo-600 cursor-pointer">
+                    <!-- 手機快速點選進度按鈕 -->
+                    <div class="grid grid-cols-5 gap-1.5 pt-0.5">
+                        <button type="button" onclick="quickSetProgress(0)" class="py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg hover:bg-indigo-50 active:bg-indigo-100">0%</button>
+                        <button type="button" onclick="quickSetProgress(25)" class="py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg hover:bg-indigo-50 active:bg-indigo-100">25%</button>
+                        <button type="button" onclick="quickSetProgress(50)" class="py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg hover:bg-indigo-50 active:bg-indigo-100">50%</button>
+                        <button type="button" onclick="quickSetProgress(75)" class="py-1.5 text-[11px] font-semibold bg-white border border-slate-200 rounded-lg hover:bg-indigo-50 active:bg-indigo-100">75%</button>
+                        <button type="button" onclick="quickSetProgress(100)" class="py-1.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100">100%</button>
+                    </div>
+                    <div class="flex items-center justify-between pt-1">
+                        <label class="inline-flex items-center gap-2.5 text-xs font-semibold text-slate-700 cursor-pointer py-1">
+                            <input type="checkbox" id="inputTaskCompleted" onchange="handleCompletedCheckbox(this.checked)" class="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500">
+                            <span>標記為「已完成」(100%)</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">本次更新備註 / 履歷說明（建議填寫）</label>
+                    <textarea id="inputTaskNote" rows="2" placeholder="例如：已完成首批樣品二次元量測，CPK 達 1.35，準備進入下一階段..." class="w-full text-sm sm:text-xs px-3.5 py-2 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500"></textarea>
+                </div>
+
+                <div class="grid grid-cols-2 sm:flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeModal('modalTaskEditor')" class="px-4 py-3 sm:py-2 text-xs font-semibold text-slate-600 bg-slate-100 sm:bg-transparent hover:bg-slate-100 rounded-xl">取消</button>
+                    <button type="submit" class="px-4 py-3 sm:py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs">儲存並寫入試算表</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 彈窗 3：新增工程師人員 Modal -->
+    <div id="modalCustomOperator" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl border border-slate-100 space-y-4">
+            <h3 class="text-sm font-bold text-slate-900">新增工程師人員（加入操作者清單）</h3>
+            <input type="text" id="inputCustomOperatorName" placeholder="請輸入工程師姓名或工號" class="w-full text-sm sm:text-xs px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-indigo-500">
+            <div class="grid grid-cols-2 sm:flex justify-end gap-2">
+                <button type="button" onclick="cancelCustomOperator()" class="px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 sm:bg-transparent hover:bg-slate-100 rounded-xl">取消</button>
+                <button type="button" onclick="saveCustomOperator()" class="px-3.5 py-2.5 sm:py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl">確認新增並切換</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 彈窗 4：一鍵自動生成簡報模式 (Presentation Slide Deck Overlay，支援手機左右滑動手勢) -->
+    <div id="presentationOverlay" class="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-50 hidden flex-col">
+        <!-- 簡報頂部控制列 -->
+        <div id="presTopBar" class="flex items-center justify-between px-3 sm:px-8 py-3 bg-slate-900 border-b border-slate-800 text-slate-200 shrink-0">
+            <div class="flex items-center gap-2 sm:gap-3">
+                <span class="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-300 bg-indigo-950 border border-indigo-800 px-2.5 py-1 rounded-full">
+                    <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> 週會簡報模式
+                </span>
+                <span class="text-sm font-semibold text-white hidden sm:inline">部門機種與專案進度彙報</span>
+            </div>
+
+            <div class="flex items-center gap-1.5 sm:gap-3">
+                <span id="slideIndicator" class="text-xs font-mono font-semibold text-slate-300 bg-slate-800 px-2.5 sm:px-3 py-1.5 rounded-lg">1 / 1</span>
+
+                <div class="flex items-center bg-slate-800 rounded-lg p-0.5 border border-slate-700">
+                    <button type="button" onclick="prevSlide()" id="btnPrevSlide" class="p-2 sm:p-1.5 text-slate-300 hover:text-white hover:bg-slate-700 rounded-md disabled:opacity-30 transition" title="上一頁 (←)">
+                        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                    </button>
+                    <button type="button" onclick="nextSlide()" id="btnNextSlide" class="p-2 sm:p-1.5 text-slate-300 hover:text-white hover:bg-slate-700 rounded-md disabled:opacity-30 transition" title="下一頁 (→)">
+                        <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                    </button>
+                </div>
+
+                <button type="button" onclick="printPresentation()" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg transition">
+                    <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+                    <span class="hidden sm:inline">列印 / 存為 PDF</span>
+                </button>
+
+                <button type="button" onclick="closePresentationMode()" class="inline-flex items-center gap-1 text-xs font-semibold text-rose-200 hover:text-white bg-rose-900/70 hover:bg-rose-600 border border-rose-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg transition">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">結束簡報</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- 簡報主要投影片畫布舞台 (支援觸控左右滑動) -->
+        <div id="slideTouchArea" class="flex-1 overflow-y-auto p-3 sm:p-8 flex items-start sm:items-center justify-center">
+            <div id="slideStage" class="w-full max-w-5xl my-auto"></div>
+        </div>
+
+        <!-- 簡報底部圓點分頁器 -->
+        <div id="presBottomBar" class="py-3 bg-slate-900 border-t border-slate-800 flex flex-col items-center justify-center gap-1.5 shrink-0">
+            <div id="slideDotsContainer" class="flex items-center gap-2"></div>
+            <p class="text-[10px] text-slate-500 sm:hidden">左右滑動投影片可切換頁面</p>
+        </div>
+    </div>
+
+    <!-- 彈窗 5：Google 試算表資料庫連線設定 Modal -->
+    <div id="modalDbConfig" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-xl border border-slate-100 space-y-4 max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div class="flex items-center gap-2">
+                    <div class="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg">
+                        <i data-lucide="database" class="w-4 h-4"></i>
+                    </div>
+                    <h3 class="text-base font-bold text-slate-900">Google 試算表資料庫連線設定</h3>
+                </div>
+                <button type="button" onclick="closeModal('modalDbConfig')" class="text-slate-400 hover:text-slate-600 p-2 rounded-xl">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="space-y-3">
+                <div id="dbStatusBanner" class="text-xs p-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-700"></div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Google Apps Script 網頁應用程式網址 (.../exec)</label>
+                    <input type="url" id="inputGasUrl" placeholder="https://script.google.com/macros/s/xxxxx/exec" class="w-full text-xs font-mono px-3.5 py-2.5 border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500">
+                    <p class="text-[11px] text-slate-500 mt-1">設定一次後會保存在此裝置；若要讓所有同事開啟網址免設定，請將此網址寫入程式碼中的 <code class="bg-slate-100 px-1 rounded">DEFAULT_GAS_WEBAPP_URL</code> 或使用下方分享連結。</p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="saveAndConnectGasUrl()" class="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs transition">
+                        <i data-lucide="plug-zap" class="w-4 h-4"></i>
+                        <span>測試並連線同步</span>
+                    </button>
+                    <button type="button" onclick="copyShareLinkWithApi()" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl transition">
+                        <i data-lucide="share-2" class="w-4 h-4"></i>
+                        <span>複製連線分享網址</span>
+                    </button>
+                </div>
+
+                <div class="flex items-center justify-between pt-1">
+                    <button type="button" onclick="clearSavedGasUrl()" class="text-[11px] font-semibold text-rose-600 hover:underline">清除此裝置的連線設定</button>
+                    <span id="lastSyncTimeLabel" class="text-[11px] text-slate-400"></span>
+                </div>
+
+                <details class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-600">
+                    <summary class="font-semibold text-slate-800 cursor-pointer select-none">如何取得 Google 試算表連線網址？（4 步驟）</summary>
+                    <ol class="list-decimal pl-4 mt-2 space-y-1 text-[11px] leading-relaxed">
+                        <li>新增或開啟您的 Google 試算表，點選上方選單 <strong>擴充功能 &gt; Apps Script</strong>。</li>
+                        <li>將專案中的 <code class="bg-white px-1 rounded border">google-apps-script/Code.gs</code> 完整貼上並儲存。</li>
+                        <li>點選右上角 <strong>部署 &gt; 新增部署</strong>，類型選 <strong>網頁應用程式</strong>，將「誰可以存取」設為 <strong>所有人</strong> 後部署。</li>
+                        <li>複製產生的 <code class="bg-white px-1 rounded border">/exec</code> 網址貼入上方欄位並點擊「測試並連線同步」即可。</li>
+                    </ol>
+                </details>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 訊息提示框 -->
+    <div id="toastContainer" class="fixed bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 flex flex-col items-center sm:items-end gap-2 pointer-events-none"></div>
+
+    <!-- Google 試算表即時同步與核心邏輯 -->
+    <script>
+        // =========================================================================
+        // 若希望全體同事與手機開啟 GitHub Pages 網址時「免手動設定」直接連上試算表，
+        // 請將部署完成的 Google Apps Script 網頁應用程式網址 (.../exec) 貼入下方引號內：
+        // =========================================================================
+        const DEFAULT_GAS_WEBAPP_URL = '';
+
+        const STORAGE_KEY_GAS_URL = 'dept_tracker_gas_url_v1';
+        const STORAGE_KEY_LOCAL_STATE = 'dept_tracker_local_state_v1';
+        const STORAGE_KEY_OPERATOR = 'dept_tracker_operator_v1';
+        const AUTO_SYNC_INTERVAL_MS = 25000;
+
+        const BUILTIN_OPERATORS = ['柏安', '學翰', '琮凱', '文豪', '柏元', '泰鈺', '欣琳'];
+
+        // 全域狀態管理
+        let activeGasUrl = '';
+        let isCloudReady = false;
+        let isSyncing = false;
+        let syncTimer = null;
+        let lastSyncTimeText = '';
+
+        let currentOperator = '文豪';
+        let generatedSlides = [];
+        let currentSlideIndex = 0;
+        // 記錄手機版各機種卡片的展開/收合狀態（預設全部展開）
+        let collapsedProjects = {};
+        let appState = { projects: [], history: [], customEngineers: [] };
+
+        // 解析目前使用的 Google Apps Script 網址（支援 ?api= 參數、localStorage 與預設常數）
+        function resolveGasUrl() {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const apiFromQuery = (params.get('api') || '').trim();
+                if (apiFromQuery && /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(apiFromQuery)) {
+                    localStorage.setItem(STORAGE_KEY_GAS_URL, apiFromQuery);
+                    return apiFromQuery;
+                }
+            } catch (_) {}
+
+            const saved = (localStorage.getItem(STORAGE_KEY_GAS_URL) || '').trim();
+            if (saved) return saved;
+            return (DEFAULT_GAS_WEBAPP_URL || '').trim();
+        }
+
+        // 更新頂部雲端連線狀態徽章
+        function updateCloudBadge(status, label) {
+            const badge = document.getElementById('cloudSyncBadge');
+            if (!badge) return;
+            if (status === 'connected') {
+                badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 cursor-pointer hover:opacity-85 transition';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span><span>${escapeHtml(label || 'Google 試算表同步中')}</span>`;
+            } else if (status === 'syncing') {
+                badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 shrink-0 cursor-pointer hover:opacity-85 transition';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-ping"></span><span>${escapeHtml(label || '試算表同步中...')}</span>`;
+            } else if (status === 'error') {
+                badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 shrink-0 cursor-pointer hover:opacity-85 transition';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span><span>${escapeHtml(label || '試算表連線異常')}</span>`;
+            } else {
+                badge.className = 'inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0 cursor-pointer hover:opacity-85 transition';
+                badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span><span>${escapeHtml(label || '單機暫存模式')}</span>`;
+            }
+        }
+
+        // 取得相對於今天的日期字串 (YYYY-MM-DD)
+        function getRelativeDate(offsetDays) {
+            const d = new Date();
+            d.setDate(d.getDate() + offsetDays);
+            const pad = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        }
+
+        // 取得目前完整時間戳記 (YYYY-MM-DD HH:mm)
+        function getNowTimestamp() {
+            const d = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+
+        // 計算距離預計完成日還有幾天（負數代表已逾期）
+        function getDaysUntilDue(dueDateStr) {
+            if (!dueDateStr) return 999;
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const due = new Date(dueDateStr + 'T00:00:00');
+            return Math.round((due - today) / (1000 * 60 * 60 * 24));
+        }
+
+        // 計算逾期天數（未逾期或已完成回傳 0）
+        function getOverdueDays(dueDateStr, isCompleted) {
+            if (isCompleted || !dueDateStr) return 0;
+            const diff = getDaysUntilDue(dueDateStr);
+            return diff < 0 ? Math.abs(diff) : 0;
+        }
+
+        // 預設模擬資料庫狀態 (Demo Seed Data)
+        function getDefaultSeedData() {
+            return {
+                projects: [
+                    {
+                        id: 'PRJ-2026-001',
+                        modelName: 'MIM-9040 旗艦摺疊機轉軸主體',
+                        projectName: 'T1 試模與燒結尺寸精度驗證',
+                        owner: '文豪',
+                        tasks: [
+                            { id: 'TSK-101', name: 'DFM 可製造性評估與模具流道審查', assignee: '文豪', startDate: getRelativeDate(-14), dueDate: getRelativeDate(-5), progress: 100, completed: true },
+                            { id: 'TSK-102', name: '高強度不鏽鋼餵料混煉與射出成型 DOE', assignee: '泰鈺', startDate: getRelativeDate(-7), dueDate: getRelativeDate(-2), progress: 75, completed: false },
+                            { id: 'TSK-103', name: '催化脫脂與真空燒結收縮率補償確認', assignee: '柏元', startDate: getRelativeDate(-2), dueDate: getRelativeDate(2), progress: 40, completed: false },
+                            { id: 'TSK-104', name: '二次元尺寸全檢與 CPK 報告提交客戶', assignee: '欣琳', startDate: getRelativeDate(2), dueDate: getRelativeDate(8), progress: 0, completed: false }
+                        ]
+                    },
+                    {
+                        id: 'PRJ-2026-002',
+                        modelName: 'SUS-316L 穿戴裝置錶殼結構件',
+                        projectName: 'EVT 工程驗證與表面拋光良率提升',
+                        owner: '泰鈺',
+                        tasks: [
+                            { id: 'TSK-201', name: '生胚毛邊抑制與保壓曲線最佳化', assignee: '泰鈺', startDate: getRelativeDate(-10), dueDate: getRelativeDate(-3), progress: 100, completed: true },
+                            { id: 'TSK-202', name: 'CNC 後加工治具驗證與孔位同心度調校', assignee: '文豪', startDate: getRelativeDate(-4), dueDate: getRelativeDate(1), progress: 65, completed: false },
+                            { id: 'TSK-203', name: '鹽霧測試與外觀刮傷極限樣板簽核', assignee: '欣琳', startDate: getRelativeDate(1), dueDate: getRelativeDate(10), progress: 10, completed: false }
+                        ]
+                    },
+                    {
+                        id: 'PRJ-2026-003',
+                        modelName: 'TI-64 航太感測器微型外殼',
+                        projectName: '新材料導入與氣氛燒結測試',
+                        owner: '柏元',
+                        tasks: [
+                            { id: 'TSK-301', name: '鈦合金粉末粒徑分佈與氧含量進料檢驗', assignee: '柏元', startDate: getRelativeDate(-8), dueDate: getRelativeDate(-1), progress: 100, completed: true },
+                            { id: 'TSK-302', name: '高真空燒結爐溫區均勻性校準與試燒', assignee: '柏元', startDate: getRelativeDate(-1), dueDate: getRelativeDate(5), progress: 30, completed: false }
+                        ]
+                    }
+                ],
+                history: [
+                    {
+                        id: 'LOG-004',
+                        timestamp: getRelativeDate(0) + ' 09:40',
+                        operator: '文豪',
+                        projectId: 'PRJ-2026-002',
+                        modelName: 'SUS-316L 穿戴裝置錶殼結構件',
+                        taskName: 'CNC 後加工治具驗證與孔位同心度調校',
+                        actionType: '進度更新',
+                        detail: '進度由 40% 更新為 65%；備註：已完成第 2 組氣動治具試切，同心度誤差縮小至 0.015mm 以內'
+                    },
+                    {
+                        id: 'LOG-003',
+                        timestamp: getRelativeDate(-1) + ' 16:20',
+                        operator: '柏元',
+                        projectId: 'PRJ-2026-003',
+                        modelName: 'TI-64 航太感測器微型外殼',
+                        taskName: '鈦合金粉末粒徑分佈與氧含量進料檢驗',
+                        actionType: '項目結案',
+                        detail: '進度由 80% 更新為 100%，狀態標記為「已完成」；備註：IQC 檢驗合格（氧含量 0.14%）'
+                    },
+                    {
+                        id: 'LOG-002',
+                        timestamp: getRelativeDate(-2) + ' 14:15',
+                        operator: '泰鈺',
+                        projectId: 'PRJ-2026-001',
+                        modelName: 'MIM-9040 旗艦摺疊機轉軸主體',
+                        taskName: '高強度不鏽鋼餵料混煉與射出成型 DOE',
+                        actionType: '進度更新',
+                        detail: '進度由 50% 更新為 75%；備註：射出成型短射問題已改善，待確認密度分布'
+                    },
+                    {
+                        id: 'LOG-001',
+                        timestamp: getRelativeDate(-5) + ' 11:00',
+                        operator: '柏安',
+                        projectId: 'PRJ-2026-001',
+                        modelName: 'MIM-9040 旗艦摺疊機轉軸主體',
+                        taskName: 'DFM 可製造性評估與模具流道審查',
+                        actionType: '項目結案',
+                        detail: '進度更新為 100%，狀態標記為「已完成」；備註：客戶端已正式簽回 DFM 報告'
+                    }
+                ],
+                customEngineers: []
+            };
+        }
+
+        // 本機 localStorage 讀取與快取備援
+        function loadLocalStateFallback() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_LOCAL_STATE);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && Array.isArray(parsed.projects)) {
+                        return {
+                            projects: parsed.projects,
+                            history: Array.isArray(parsed.history) ? parsed.history : [],
+                            customEngineers: Array.isArray(parsed.customEngineers) ? parsed.customEngineers : []
+                        };
+                    }
+                }
+            } catch (err) {
+                console.warn('讀取本機快取失敗:', err);
+            }
+            return getDefaultSeedData();
+        }
+
+        function saveLocalStateCache() {
+            try {
+                localStorage.setItem(STORAGE_KEY_LOCAL_STATE, JSON.stringify(appState));
+            } catch (err) {
+                console.warn('寫入本機快取失敗:', err);
+            }
+        }
+
+        // 呼叫 Google Apps Script GET API
+        async function gasGet(action, customUrl) {
+            const url = customUrl || activeGasUrl;
+            const sep = url.includes('?') ? '&' : '?';
+            const res = await fetch(`${url}${sep}action=${encodeURIComponent(action)}&t=${Date.now()}`, {
+                method: 'GET',
+                redirect: 'follow'
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data || data.ok === false) {
+                throw new Error((data && data.error) || '試算表 API 回傳錯誤');
+            }
+            return data;
+        }
+
+        // 呼叫 Google Apps Script POST API（使用 text/plain 避免觸發 GAS 不支援的 CORS Preflight）
+        async function gasPost(payload) {
+            const res = await fetch(activeGasUrl, {
+                method: 'POST',
+                redirect: 'follow',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(payload)
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data || data.ok === false) {
+                throw new Error((data && data.error) || '試算表寫入失敗');
+            }
+            return data;
+        }
+
+        // 套用來自試算表的完整資料並同步更新 UI
+        function applyRemoteState(data) {
+            appState.projects = Array.isArray(data.projects) ? data.projects : [];
+            appState.history = Array.isArray(data.history) ? data.history : [];
+            appState.customEngineers = Array.isArray(data.customEngineers) ? data.customEngineers : [];
+            syncOperatorDropdown();
+            saveLocalStateCache();
+            lastSyncTimeText = data.serverTime || getNowTimestamp();
+            const labelEl = document.getElementById('lastSyncTimeLabel');
+            if (labelEl) labelEl.textContent = `上次同步：${lastSyncTimeText}`;
+        }
+
+        // 同步工程師下拉選單（保留內建人員與雲端自訂人員）
+        function syncOperatorDropdown() {
+            const sel = document.getElementById('currentOperatorSelect');
+            const engineerGroup = document.getElementById('engineerOptGroup');
+            if (!sel || !engineerGroup) return;
+
+            const existingValues = new Set(Array.from(sel.options).map(o => o.value));
+            const extraList = Array.isArray(appState.customEngineers) ? appState.customEngineers : [];
+            extraList.forEach(name => {
+                const clean = String(name || '').trim();
+                if (clean && !BUILTIN_OPERATORS.includes(clean) && !existingValues.has(clean)) {
+                    const opt = document.createElement('option');
+                    opt.value = clean;
+                    opt.textContent = `${clean} (工程師)`;
+                    engineerGroup.appendChild(opt);
+                    existingValues.add(clean);
+                }
+            });
+
+            if (existingValues.has(currentOperator)) {
+                sel.value = currentOperator;
+            }
+        }
+
+        // 從 Google 試算表拉取最新資料
+        async function fetchFromGoogleSheets(silent = false) {
+            if (!activeGasUrl || isSyncing) return;
+            isSyncing = true;
+            if (!silent) updateCloudBadge('syncing', '正在讀取試算表...');
+            try {
+                const data = await gasGet('getAll');
+                isCloudReady = true;
+                applyRemoteState(data);
+                updateCloudBadge('connected', 'Google 試算表同步中');
+                refreshAllUI();
+                if (!silent) showToast('已從 Google 試算表更新最新進度', 'success');
+            } catch (err) {
+                console.error('Google 試算表讀取失敗:', err);
+                isCloudReady = false;
+                updateCloudBadge('error', '試算表連線異常');
+                if (!silent) showToast('無法連線至 Google 試算表：' + err.message, 'error');
+            } finally {
+                isSyncing = false;
+            }
+        }
+
+        // 將異動同步至 Google 試算表（若未設定試算表則自動儲存於本機 localStorage）
+        async function syncMutationToCloud(action, payload) {
+            saveLocalStateCache();
+            if (!activeGasUrl) {
+                refreshAllUI();
+                return true;
+            }
+
+            isSyncing = true;
+            updateCloudBadge('syncing', '正在寫入試算表...');
+            try {
+                const data = await gasPost({ action, ...payload });
+                isCloudReady = true;
+                applyRemoteState(data);
+                updateCloudBadge('connected', 'Google 試算表同步中');
+                refreshAllUI();
+                return true;
+            } catch (err) {
+                console.error('寫入 Google 試算表失敗:', err);
+                updateCloudBadge('error', '試算表寫入異常');
+                showToast('寫入 Google 試算表失敗（已暫存於本機）：' + err.message, 'error');
+                refreshAllUI();
+                return false;
+            } finally {
+                isSyncing = false;
+            }
+        }
+
+        function isAnyModalOpen() {
+            const ids = ['modalAddProject', 'modalTaskEditor', 'modalCustomOperator', 'modalDbConfig'];
+            const modalOpen = ids.some(id => {
+                const el = document.getElementById(id);
+                return el && !el.classList.contains('hidden');
+            });
+            const pres = document.getElementById('presentationOverlay');
+            const presOpen = pres && !pres.classList.contains('hidden');
+            return modalOpen || presOpen;
+        }
+
+        // 初始化資料庫連線與背景輪詢
+        async function initCloudDatabase() {
+            const savedOp = localStorage.getItem(STORAGE_KEY_OPERATOR);
+            if (savedOp) currentOperator = savedOp;
+
+            activeGasUrl = resolveGasUrl();
+            appState = loadLocalStateFallback();
+            syncOperatorDropdown();
+            refreshAllUI();
+
+            if (!activeGasUrl) {
+                isCloudReady = false;
+                updateCloudBadge('offline', '單機暫存模式');
+                return;
+            }
+
+            await fetchFromGoogleSheets(true);
+
+            if (syncTimer) clearInterval(syncTimer);
+            syncTimer = setInterval(() => {
+                if (activeGasUrl && document.visibilityState === 'visible' && !isAnyModalOpen()) {
+                    fetchFromGoogleSheets(true);
+                }
+            }, AUTO_SYNC_INTERVAL_MS);
+        }
+
+        // 手動同步按鈕
+        window.manualSyncFromCloud = async function() {
+            if (!activeGasUrl) {
+                openDbConfigModal();
+                showToast('請先設定 Google 試算表連線網址', 'warning');
+                return;
+            }
+            const icon = document.querySelector('#btnManualSync svg');
+            if (icon) icon.classList.add('animate-spin');
+            await fetchFromGoogleSheets(false);
+            if (icon) icon.classList.remove('animate-spin');
+        };
+
+        // 打開 Google 試算表設定視窗
+        window.openDbConfigModal = function() {
+            const input = document.getElementById('inputGasUrl');
+            const banner = document.getElementById('dbStatusBanner');
+            const labelEl = document.getElementById('lastSyncTimeLabel');
+
+            if (input) input.value = activeGasUrl || '';
+            if (labelEl) labelEl.textContent = lastSyncTimeText ? `上次同步：${lastSyncTimeText}` : '';
+
+            if (banner) {
+                if (activeGasUrl && isCloudReady) {
+                    banner.className = 'text-xs p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-emerald-800';
+                    banner.innerHTML = '<strong>目前狀態：已連線至 Google 試算表</strong><br>電腦與手機上的新增、進度調整與履歷皆會即時寫入並共享同一份 Google 試算表。';
+                } else if (activeGasUrl) {
+                    banner.className = 'text-xs p-3 rounded-xl border bg-rose-50 border-rose-200 text-rose-800';
+                    banner.innerHTML = '<strong>目前狀態：試算表連線異常</strong><br>請確認 Apps Script 部署權限已設為「所有人 (Anyone)」，且網址結尾為 <code class="bg-white px-1 rounded">/exec</code>。';
+                } else {
+                    banner.className = 'text-xs p-3 rounded-xl border bg-amber-50 border-amber-200 text-amber-800';
+                    banner.innerHTML = '<strong>目前狀態：單機暫存模式</strong><br>目前資料僅存在這台裝置的瀏覽器內；貼上您的 Google Apps Script 網址後即可跨電腦、手機多人同步。';
+                }
+            }
+            openModal('modalDbConfig');
+            refreshIcons();
+        };
+
+        window.saveAndConnectGasUrl = async function() {
+            const rawUrl = (document.getElementById('inputGasUrl').value || '').trim();
+            if (!rawUrl || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(rawUrl)) {
+                showToast('請輸入正確的 Apps Script 網址（https://script.google.com/macros/s/.../exec）', 'warning');
+                return;
+            }
+            updateCloudBadge('syncing', '正在測試連線...');
+            try {
+                await gasGet('ping', rawUrl);
+                activeGasUrl = rawUrl;
+                localStorage.setItem(STORAGE_KEY_GAS_URL, rawUrl);
+                closeModal('modalDbConfig');
+                await fetchFromGoogleSheets(false);
+            } catch (err) {
+                updateCloudBadge('error', '測試連線失敗');
+                showToast('連線測試失敗，請檢查部署權限是否為「所有人」：' + err.message, 'error');
+            }
+        };
+
+        window.copyShareLinkWithApi = async function() {
+            const rawUrl = (document.getElementById('inputGasUrl').value || activeGasUrl || '').trim();
+            if (!rawUrl) {
+                showToast('請先填入 Google Apps Script 網址再產生分享連結', 'warning');
+                return;
+            }
+            const shareUrl = `${window.location.origin}${window.location.pathname}?api=${encodeURIComponent(rawUrl)}`;
+            try {
+                await navigator.clipboard.writeText(shareUrl);
+                showToast('已複製帶連線參數的分享網址，可直接傳給同事或手機開啟', 'success');
+            } catch (_) {
+                window.prompt('請複製以下網址傳給手機或同事開啟：', shareUrl);
+            }
+        };
+
+        window.clearSavedGasUrl = function() {
+            localStorage.removeItem(STORAGE_KEY_GAS_URL);
+            activeGasUrl = (DEFAULT_GAS_WEBAPP_URL || '').trim();
+            isCloudReady = false;
+            closeModal('modalDbConfig');
+            if (activeGasUrl) {
+                fetchFromGoogleSheets(false);
+            } else {
+                updateCloudBadge('offline', '單機暫存模式');
+                showToast('已清除本機試算表連線設定，切換為單機暫存模式', 'info');
+            }
+        };
+
+        // 重置回預設範例資料（雙擊確認機制）
+        let resetConfirmTimer = null;
+        window.confirmResetDemoData = async function(e) {
+            const btn = e ? e.currentTarget : null;
+            if (btn && !btn.dataset.confirming) {
+                btn.dataset.confirming = 'true';
+                btn.classList.add('bg-rose-100', 'text-rose-600');
+                showToast('請在 3 秒內再次點擊重置按鈕以還原預設資料', 'warning');
+                resetConfirmTimer = setTimeout(() => {
+                    delete btn.dataset.confirming;
+                    btn.classList.remove('bg-rose-100', 'text-rose-600');
+                }, 3000);
+            } else {
+                clearTimeout(resetConfirmTimer);
+                if (btn) {
+                    delete btn.dataset.confirming;
+                    btn.classList.remove('bg-rose-100', 'text-rose-600');
+                }
+                const seed = getDefaultSeedData();
+                appState = seed;
+                const ok = await syncMutationToCloud('resetSeed', {
+                    projects: seed.projects,
+                    history: seed.history,
+                    customEngineers: []
+                });
+                refreshAllUI();
+                if (ok) showToast(activeGasUrl ? '已成功還原 Google 試算表預設範例資料' : '已成功還原預設範例資料', 'success');
+            }
+        };
+
+        // 操作者切換處理
+        window.handleOperatorChange = function() {
+            const sel = document.getElementById('currentOperatorSelect');
+            if (sel.value === 'custom') {
+                document.getElementById('inputCustomOperatorName').value = '';
+                openModal('modalCustomOperator');
+            } else {
+                currentOperator = sel.value;
+                localStorage.setItem(STORAGE_KEY_OPERATOR, currentOperator);
+                showToast(`已切換目前操作者為：${currentOperator}`, 'info');
+            }
+        };
+
+        window.cancelCustomOperator = function() {
+            const sel = document.getElementById('currentOperatorSelect');
+            sel.value = currentOperator;
+            closeModal('modalCustomOperator');
+        };
+
+        window.saveCustomOperator = async function() {
+            const name = document.getElementById('inputCustomOperatorName').value.trim();
+            const sel = document.getElementById('currentOperatorSelect');
+            if (!name) {
+                sel.value = currentOperator;
+                closeModal('modalCustomOperator');
+                return;
+            }
+            if (!Array.isArray(appState.customEngineers)) appState.customEngineers = [];
+            if (!appState.customEngineers.includes(name) && !BUILTIN_OPERATORS.includes(name)) {
+                appState.customEngineers.push(name);
+            }
+            currentOperator = name;
+            localStorage.setItem(STORAGE_KEY_OPERATOR, currentOperator);
+            syncOperatorDropdown();
+            sel.value = name;
+            closeModal('modalCustomOperator');
+
+            await syncMutationToCloud('addOperator', { name, role: '工程師' });
+            showToast(`已新增工程師並切換身分為：${currentOperator}`, 'info');
+        };
+
+        // 切換手機版專案卡片展開 / 收合
+        window.toggleProjectCard = function(projectId) {
+            collapsedProjects[projectId] = !collapsedProjects[projectId];
+            renderProjectsList();
+        };
+
+        // 切換主分頁（機種列表 vs 變更履歷）
+        window.switchMainTab = function(tab) {
+            const viewProjects = document.getElementById('viewProjects');
+            const viewHistory = document.getElementById('viewHistory');
+            const btnProj = document.getElementById('tabBtnProjects');
+            const btnHist = document.getElementById('tabBtnHistory');
+            const projActions = document.getElementById('projectTabActions');
+
+            if (tab === 'projects') {
+                viewProjects.classList.remove('hidden');
+                viewHistory.classList.add('hidden');
+                projActions.classList.remove('hidden');
+                btnProj.className = 'inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-sm transition';
+                btnHist.className = 'inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition';
+            } else {
+                viewProjects.classList.add('hidden');
+                viewHistory.classList.remove('hidden');
+                projActions.classList.add('hidden');
+                btnHist.className = 'inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold bg-white text-indigo-700 shadow-sm transition';
+                btnProj.className = 'inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition';
+                renderHistoryLogs();
+            }
+            refreshIcons();
+        };
+
+        // 更新頂部 KPI 統計卡片
+        function updateKpiCards() {
+            const totalProjects = appState.projects.length;
+            let totalProgressSum = 0;
+            let totalTasksCount = 0;
+            let activeTasks = 0;
+            let overdueTasks = 0;
+
+            appState.projects.forEach(p => {
+                (p.tasks || []).forEach(t => {
+                    totalTasksCount++;
+                    totalProgressSum += Number(t.progress || 0);
+                    if (!t.completed) activeTasks++;
+                    if (getOverdueDays(t.dueDate, t.completed) > 0) overdueTasks++;
+                });
+            });
+
+            const avgProgress = totalTasksCount > 0 ? Math.round(totalProgressSum / totalTasksCount) : 0;
+
+            document.getElementById('kpiTotalProjects').textContent = totalProjects;
+            document.getElementById('kpiAvgProgress').textContent = avgProgress + '%';
+            document.getElementById('kpiActiveTasks').textContent = activeTasks;
+            document.getElementById('kpiOverdueTasks').textContent = overdueTasks;
+            document.getElementById('historyBadgeCount').textContent = appState.history.length;
+        }
+
+        // 渲染機種與專案進度表（桌機版表格 + 手機版卡片展開排版，免左右滑動）
+        window.renderProjectsList = function() {
+            const container = document.getElementById('projectsContainer');
+            const keyword = (document.getElementById('filterProjectKeyword').value || '').trim().toLowerCase();
+            const statusFilter = document.getElementById('filterTaskStatus').value;
+
+            if (appState.projects.length === 0) {
+                container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">尚無任何機種或專案，請點擊「新增機種 / 專案」。</div>`;
+                return;
+            }
+
+            let html = '';
+            appState.projects.forEach(proj => {
+                const tasks = proj.tasks || [];
+                const projAvg = tasks.length > 0
+                    ? Math.round(tasks.reduce((acc, t) => acc + Number(t.progress || 0), 0) / tasks.length)
+                    : 0;
+
+                const filteredTasks = tasks.filter(t => {
+                    const overdue = getOverdueDays(t.dueDate, t.completed) > 0;
+                    if (statusFilter === 'incomplete' && t.completed) return false;
+                    if (statusFilter === 'completed' && !t.completed) return false;
+                    if (statusFilter === 'overdue' && !overdue) return false;
+
+                    if (keyword) {
+                        const hay = `${proj.modelName} ${proj.projectName} ${proj.owner} ${t.name} ${t.assignee}`.toLowerCase();
+                        return hay.includes(keyword);
+                    }
+                    return true;
+                });
+
+                const projMatchesKeyword = keyword && `${proj.modelName} ${proj.projectName} ${proj.owner}`.toLowerCase().includes(keyword);
+                if (keyword && !projMatchesKeyword && filteredTasks.length === 0) return;
+                if (statusFilter !== 'all' && filteredTasks.length === 0) return;
+
+                const isCollapsed = !!collapsedProjects[proj.id];
+                const overdueCountInProj = tasks.filter(t => getOverdueDays(t.dueDate, t.completed) > 0).length;
+
+                html += `
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <!-- 專案標頭區 (支援點擊收合展開) -->
+                    <div class="bg-slate-50/90 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div onclick="toggleProjectCard('${escapeHtml(proj.id)}')" class="space-y-1.5 cursor-pointer select-none flex-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                    <span class="text-[11px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">${escapeHtml(proj.id)}</span>
+                                    <h2 class="text-sm sm:text-base font-bold text-slate-900 leading-snug">${escapeHtml(proj.modelName)}</h2>
+                                    ${overdueCountInProj > 0 ? `<span class="text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full">逾期 ${overdueCountInProj}</span>` : ''}
+                                </div>
+                                <button type="button" class="md:hidden p-1.5 text-slate-500 bg-white border border-slate-200 rounded-lg shrink-0" aria-label="展開或收合">
+                                    <i data-lucide="${isCollapsed ? 'chevron-down' : 'chevron-up'}" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                <span class="font-medium text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-md">${escapeHtml(proj.projectName)}</span>
+                                <span>擔當：<strong class="text-slate-700">${escapeHtml(proj.owner)}</strong></span>
+                                <span>•</span>
+                                <span>${tasks.length} 項工作</span>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between md:justify-end gap-3 pt-2 md:pt-0 border-t md:border-t-0 border-slate-200/70">
+                            <!-- 專案總進度條 -->
+                            <div class="flex-1 md:w-40">
+                                <div class="flex justify-between text-[11px] font-semibold mb-1">
+                                    <span class="text-slate-500">專案總進度</span>
+                                    <span class="${projAvg === 100 ? 'text-emerald-600' : 'text-indigo-600'}">${projAvg}%</span>
+                                </div>
+                                <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                                    <div class="h-full ${projAvg === 100 ? 'bg-emerald-500' : 'bg-indigo-600'} rounded-full transition-all" style="width: ${projAvg}%"></div>
+                                </div>
+                            </div>
+
+                            <!-- 新增工作項目按鈕 -->
+                            <button type="button" onclick="openAddTaskModal('${escapeHtml(proj.id)}')" class="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 active:bg-indigo-200 border border-indigo-200 px-3.5 py-2 rounded-xl transition shrink-0">
+                                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                                <span>新增工作</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 可收合內容區 -->
+                    <div class="${isCollapsed ? 'hidden md:block' : 'block'}">
+                        <!-- A. 手機版專用：卡片式工作項目列表 (免左右滑動，觸控友善) -->
+                        <div class="md:hidden divide-y divide-slate-100">
+                            ${filteredTasks.length === 0 ? `
+                                <div class="p-6 text-center text-xs text-slate-400">此專案尚無工作項目，請點擊上方「新增工作」。</div>
+                            ` : filteredTasks.map(task => {
+                                const overdueDays = getOverdueDays(task.dueDate, task.completed);
+                                const isOverdue = overdueDays > 0;
+                                return `
+                                <div class="p-4 space-y-3 ${isOverdue ? 'bg-rose-50/40' : 'bg-white'}">
+                                    <div class="flex items-start justify-between gap-2">
+                                        <div class="space-y-1">
+                                            <p class="text-sm font-bold text-slate-900 leading-snug ${task.completed ? 'line-through text-slate-400' : ''}">
+                                                ${escapeHtml(task.name)}
+                                            </p>
+                                            <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                                <span class="bg-slate-100 text-slate-700 font-semibold px-2 py-0.5 rounded">執行：${escapeHtml(task.assignee)}</span>
+                                                <span class="font-mono">${escapeHtml(task.startDate)} ~ <strong class="${isOverdue ? 'text-rose-600' : 'text-slate-700'}">${escapeHtml(task.dueDate)}</strong></span>
+                                            </div>
+                                        </div>
+                                        <div class="shrink-0">
+                                            ${isOverdue
+                                                ? `<span class="inline-block text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-full">逾期 ${overdueDays} 天</span>`
+                                                : (task.completed
+                                                    ? `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">已完成</span>`
+                                                    : `<span class="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">進行中</span>`
+                                                )
+                                            }
+                                        </div>
+                                    </div>
+
+                                    <!-- 進度條與大型更新按鈕 -->
+                                    <div class="flex items-center gap-3 pt-1">
+                                        <div class="flex-1">
+                                            <div class="flex justify-between text-[11px] font-semibold mb-1">
+                                                <span class="text-slate-500">完成進度</span>
+                                                <span class="font-mono ${isOverdue ? 'text-rose-600' : 'text-indigo-600'}">${task.progress}%</span>
+                                            </div>
+                                            <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                                                <div class="h-full ${task.completed ? 'bg-emerald-500' : (isOverdue ? 'bg-rose-500' : 'bg-indigo-600')} rounded-full" style="width: ${task.progress}%"></div>
+                                            </div>
+                                        </div>
+                                        <button type="button" onclick="openEditTaskModal('${escapeHtml(proj.id)}', '${escapeHtml(task.id)}')" class="inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-indigo-600 active:bg-indigo-700 px-3.5 py-2.5 rounded-xl shadow-xs shrink-0">
+                                            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                                            <span>更新進度</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                `;
+                            }).join('')}
+                        </div>
+
+                        <!-- B. 電腦 / 平板版專用：完整資料表格 -->
+                        <div class="hidden md:block overflow-x-auto">
+                            <table class="w-full text-left border-collapse">
+                                <thead>
+                                    <tr class="border-b border-slate-100 text-[11px] font-semibold text-slate-500 uppercase bg-white">
+                                        <th class="py-3 px-5">工作項目內容</th>
+                                        <th class="py-3 px-3">執行人</th>
+                                        <th class="py-3 px-3">起始時間</th>
+                                        <th class="py-3 px-3">預計完成時間</th>
+                                        <th class="py-3 px-3 w-40">目前進度</th>
+                                        <th class="py-3 px-3 text-center">完成與否</th>
+                                        <th class="py-3 px-5 text-right">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 text-xs">
+                                    ${filteredTasks.length === 0 ? `
+                                        <tr><td colspan="7" class="py-6 text-center text-slate-400">此專案尚無工作項目，請點擊右上角「新增工作」。</td></tr>
+                                    ` : filteredTasks.map(task => {
+                                        const overdueDays = getOverdueDays(task.dueDate, task.completed);
+                                        const isOverdue = overdueDays > 0;
+                                        return `
+                                        <tr class="hover:bg-slate-50/80 transition ${isOverdue ? 'bg-rose-50/30' : ''}">
+                                            <td class="py-3.5 px-5 font-medium text-slate-800">
+                                                <div class="flex items-center gap-2">
+                                                    <span class="${task.completed ? 'line-through text-slate-400' : ''}">${escapeHtml(task.name)}</span>
+                                                    ${isOverdue ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-full shrink-0">逾期 ${overdueDays} 天</span>` : ''}
+                                                </div>
+                                            </td>
+                                            <td class="py-3.5 px-3 text-slate-600 whitespace-nowrap">${escapeHtml(task.assignee)}</td>
+                                            <td class="py-3.5 px-3 text-slate-500 font-mono whitespace-nowrap">${escapeHtml(task.startDate)}</td>
+                                            <td class="py-3.5 px-3 font-mono whitespace-nowrap ${isOverdue ? 'text-rose-600 font-bold' : 'text-slate-600'}">${escapeHtml(task.dueDate)}</td>
+                                            <td class="py-3.5 px-3">
+                                                <div class="flex items-center gap-2">
+                                                    <div class="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                                                        <div class="h-full ${task.completed ? 'bg-emerald-500' : (isOverdue ? 'bg-rose-500' : 'bg-indigo-600')} rounded-full" style="width: ${task.progress}%"></div>
+                                                    </div>
+                                                    <span class="font-mono font-semibold text-[11px] w-9 text-right">${task.progress}%</span>
+                                                </div>
+                                            </td>
+                                            <td class="py-3.5 px-3 text-center whitespace-nowrap">
+                                                ${task.completed
+                                                    ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full"><i data-lucide="check-circle-2" class="w-3 h-3"></i> 已完成</span>`
+                                                    : `<span class="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full"><i data-lucide="loader-2" class="w-3 h-3"></i> 進行中</span>`
+                                                }
+                                            </td>
+                                            <td class="py-3.5 px-5 text-right whitespace-nowrap">
+                                                <button type="button" onclick="openEditTaskModal('${escapeHtml(proj.id)}', '${escapeHtml(task.id)}')" class="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 px-2.5 py-1.5 rounded-lg transition">
+                                                    <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                                                    <span>更新進度</span>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                        `;
+                                    }).join('')}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+                `;
+            });
+
+            container.innerHTML = html || `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">找不到符合篩選條件的專案或工作項目。</div>`;
+            refreshIcons();
+        };
+
+        // 渲染變更履歷時間軸
+        window.renderHistoryLogs = function() {
+            const container = document.getElementById('historyTimelineContainer');
+            const keyword = (document.getElementById('filterHistoryKeyword').value || '').trim().toLowerCase();
+
+            const filtered = appState.history.filter(log => {
+                if (!keyword) return true;
+                const hay = `${log.modelName} ${log.taskName} ${log.operator} ${log.actionType} ${log.detail}`.toLowerCase();
+                return hay.includes(keyword);
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="py-8 text-center text-slate-400 text-xs">尚無符合條件的變更履歷紀錄。</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(log => {
+                let badgeColor = 'bg-indigo-50 text-indigo-700 border-indigo-200';
+                if ((log.actionType || '').includes('結案') || (log.actionType || '').includes('完成')) badgeColor = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                if ((log.actionType || '').includes('新增')) badgeColor = 'bg-sky-50 text-sky-700 border-sky-200';
+
+                return `
+                <div class="relative pl-5 sm:pl-6 pb-4 border-l-2 border-slate-200 last:border-transparent last:pb-0">
+                    <span class="absolute -left-[7px] top-1 w-3 h-3 rounded-full bg-indigo-600 ring-4 ring-white"></span>
+                    <div class="bg-slate-50/80 rounded-xl p-3.5 border border-slate-200/80 space-y-1.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-md border ${badgeColor}">${escapeHtml(log.actionType)}</span>
+                                <span class="text-xs font-bold text-slate-900">${escapeHtml(log.modelName)}</span>
+                                <span class="text-xs text-slate-500">▸ ${escapeHtml(log.taskName)}</span>
+                            </div>
+                            <div class="flex items-center gap-2 text-[11px] text-slate-500">
+                                <span class="font-semibold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">異動人：${escapeHtml(log.operator)}</span>
+                                <span class="font-mono">${escapeHtml(log.timestamp)}</span>
+                            </div>
+                        </div>
+                        <p class="text-xs text-slate-700 leading-relaxed">${escapeHtml(log.detail)}</p>
+                    </div>
+                </div>
+                `;
+            }).join('');
+        };
+
+        // 匯出變更履歷 CSV
+        window.exportHistoryCSV = function() {
+            const headers = ['時間戳記', '異動人員', '專案編號', '機種名稱', '工作項目', '異動類型', '變更內容摘要'];
+            const rows = appState.history.map(h => [
+                h.timestamp, h.operator, h.projectId, h.modelName, h.taskName, h.actionType, h.detail
+            ].map(val => `"${String(val || '').replace(/"/g, '""')}"`).join(','));
+
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `部門專案變更履歷_${getRelativeDate(0)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('已匯出變更履歷 CSV 報表', 'success');
+        };
+
+        // Modal 彈窗控制與新增/編輯邏輯
+        window.openModal = function(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.classList.remove('hidden');
+                el.classList.add('flex');
+            }
+        };
+
+        window.closeModal = function(id) {
+            const el = document.getElementById(id);
+            if (el) {
+                el.classList.add('hidden');
+                el.classList.remove('flex');
+            }
+        };
+
+        window.openAddProjectModal = function() {
+            document.getElementById('formAddProject').reset();
+            document.getElementById('inputProjectOwner').value = currentOperator;
+            openModal('modalAddProject');
+        };
+
+        function generateNextProjectId() {
+            const year = new Date().getFullYear();
+            let maxSeq = 0;
+            appState.projects.forEach(p => {
+                const match = String(p.id || '').match(/PRJ-\d{4}-(\d+)/);
+                if (match) {
+                    const num = parseInt(match[1], 10);
+                    if (num > maxSeq) maxSeq = num;
+                }
+            });
+            return `PRJ-${year}-${String(maxSeq + 1).padStart(3, '0')}`;
+        }
+
+        window.handleCreateProject = async function(e) {
+            e.preventDefault();
+            const modelName = document.getElementById('inputModelName').value.trim();
+            const projectName = document.getElementById('inputProjectName').value.trim();
+            const owner = document.getElementById('inputProjectOwner').value.trim();
+            const newId = generateNextProjectId();
+
+            const newProject = {
+                id: newId,
+                modelName,
+                projectName,
+                owner,
+                tasks: []
+            };
+
+            const newLog = {
+                id: 'LOG-' + Date.now(),
+                timestamp: getNowTimestamp(),
+                operator: currentOperator,
+                projectId: newId,
+                modelName,
+                taskName: '全專案建立',
+                actionType: '新增專案',
+                detail: `建立機種「${modelName}」（階段：${projectName}），負責人：${owner}`
+            };
+
+            appState.projects.unshift(newProject);
+            appState.history.unshift(newLog);
+            closeModal('modalAddProject');
+            refreshAllUI();
+
+            const ok = await syncMutationToCloud('createProject', { project: newProject, log: newLog });
+            if (ok) {
+                showToast(activeGasUrl ? `已新增機種專案並寫入 Google 試算表：${modelName}` : `已新增機種專案（本機暫存）：${modelName}`, 'success');
+            }
+        };
+
+        window.openAddTaskModal = function(projectId) {
+            const proj = appState.projects.find(p => p.id === projectId);
+            if (!proj) return;
+
+            document.getElementById('formTaskEditor').reset();
+            document.getElementById('taskModalTitle').textContent = '新增工作項目';
+            document.getElementById('taskModalSubtitle').textContent = `${proj.modelName} — ${proj.projectName}`;
+            document.getElementById('editProjectId').value = projectId;
+            document.getElementById('editTaskId').value = '';
+            document.getElementById('inputTaskAssignee').value = proj.owner;
+            document.getElementById('inputTaskStartDate').value = getRelativeDate(0);
+            document.getElementById('inputTaskDueDate').value = getRelativeDate(7);
+            document.getElementById('inputTaskProgress').value = 0;
+            document.getElementById('progressDisplayVal').textContent = '0%';
+            document.getElementById('inputTaskCompleted').checked = false;
+
+            openModal('modalTaskEditor');
+        };
+
+        window.openEditTaskModal = function(projectId, taskId) {
+            const proj = appState.projects.find(p => p.id === projectId);
+            if (!proj) return;
+            const task = (proj.tasks || []).find(t => t.id === taskId);
+            if (!task) return;
+
+            document.getElementById('taskModalTitle').textContent = '更新工作項目與進度';
+            document.getElementById('taskModalSubtitle').textContent = `${proj.modelName} — ${proj.projectName}`;
+            document.getElementById('editProjectId').value = projectId;
+            document.getElementById('editTaskId').value = taskId;
+            document.getElementById('inputTaskName').value = task.name;
+            document.getElementById('inputTaskAssignee').value = task.assignee;
+            document.getElementById('inputTaskStartDate').value = task.startDate;
+            document.getElementById('inputTaskDueDate').value = task.dueDate;
+            document.getElementById('inputTaskProgress').value = task.progress;
+            document.getElementById('progressDisplayVal').textContent = task.progress + '%';
+            document.getElementById('inputTaskCompleted').checked = task.completed;
+            document.getElementById('inputTaskNote').value = '';
+
+            openModal('modalTaskEditor');
+        };
+
+        window.handleProgressSlider = function(val) {
+            const num = Number(val);
+            document.getElementById('progressDisplayVal').textContent = num + '%';
+            document.getElementById('inputTaskCompleted').checked = (num === 100);
+        };
+
+        window.quickSetProgress = function(val) {
+            document.getElementById('inputTaskProgress').value = val;
+            handleProgressSlider(val);
+        };
+
+        window.handleCompletedCheckbox = function(checked) {
+            if (checked) {
+                document.getElementById('inputTaskProgress').value = 100;
+                document.getElementById('progressDisplayVal').textContent = '100%';
+            } else if (Number(document.getElementById('inputTaskProgress').value) === 100) {
+                document.getElementById('inputTaskProgress').value = 80;
+                document.getElementById('progressDisplayVal').textContent = '80%';
+            }
+        };
+
+        window.handleSaveTask = async function(e) {
+            e.preventDefault();
+            const projectId = document.getElementById('editProjectId').value;
+            const taskId = document.getElementById('editTaskId').value;
+            const proj = appState.projects.find(p => p.id === projectId);
+            if (!proj) return;
+
+            const name = document.getElementById('inputTaskName').value.trim();
+            const assignee = document.getElementById('inputTaskAssignee').value.trim();
+            const startDate = document.getElementById('inputTaskStartDate').value;
+            const dueDate = document.getElementById('inputTaskDueDate').value;
+            const progress = Number(document.getElementById('inputTaskProgress').value);
+            const completed = document.getElementById('inputTaskCompleted').checked || progress === 100;
+            const note = document.getElementById('inputTaskNote').value.trim();
+
+            closeModal('modalTaskEditor');
+
+            let targetTask = null;
+            let newLog = null;
+
+            if (!taskId) {
+                targetTask = {
+                    id: 'TSK-' + Date.now(),
+                    name,
+                    assignee,
+                    startDate,
+                    dueDate,
+                    progress: completed ? 100 : progress,
+                    completed
+                };
+                if (!Array.isArray(proj.tasks)) proj.tasks = [];
+                proj.tasks.push(targetTask);
+
+                newLog = {
+                    id: 'LOG-' + Date.now(),
+                    timestamp: getNowTimestamp(),
+                    operator: currentOperator,
+                    projectId: proj.id,
+                    modelName: proj.modelName,
+                    taskName: name,
+                    actionType: '新增工作項目',
+                    detail: `指派給 ${assignee}，預計完成日 ${dueDate}，初始進度 ${targetTask.progress}%${note ? `；備註：${note}` : ''}`
+                };
+            } else {
+                const task = (proj.tasks || []).find(t => t.id === taskId);
+                if (!task) return;
+
+                const changes = [];
+                if (task.progress !== (completed ? 100 : progress)) {
+                    changes.push(`進度由 ${task.progress}% 更新為 ${completed ? 100 : progress}%`);
+                }
+                if (task.dueDate !== dueDate) {
+                    changes.push(`預計完成日由 ${task.dueDate} 調整為 ${dueDate}`);
+                }
+                if (!task.completed && completed) {
+                    changes.push('狀態標記為「已完成」');
+                }
+                if (task.assignee !== assignee) {
+                    changes.push(`執行人由 ${task.assignee} 變更為 ${assignee}`);
+                }
+                if (changes.length === 0) {
+                    changes.push('更新工作項目內容與進度確認');
+                }
+
+                task.name = name;
+                task.assignee = assignee;
+                task.startDate = startDate;
+                task.dueDate = dueDate;
+                task.progress = completed ? 100 : progress;
+                task.completed = completed;
+                targetTask = task;
+
+                newLog = {
+                    id: 'LOG-' + Date.now(),
+                    timestamp: getNowTimestamp(),
+                    operator: currentOperator,
+                    projectId: proj.id,
+                    modelName: proj.modelName,
+                    taskName: name,
+                    actionType: completed ? '項目結案' : '進度更新',
+                    detail: `${changes.join('，')}${note ? `；備註：${note}` : ''}`
+                };
+            }
+
+            appState.history.unshift(newLog);
+            refreshAllUI();
+
+            const ok = await syncMutationToCloud('saveTask', {
+                projectId: proj.id,
+                task: targetTask,
+                log: newLog
+            });
+            if (ok) {
+                showToast(
+                    activeGasUrl
+                        ? (taskId ? '進度已更新並寫入 Google 試算表' : '已新增工作項目並寫入 Google 試算表')
+                        : '已儲存變更（本機暫存）',
+                    'success'
+                );
+            }
+        };
+
+        // 一鍵自動生成週會簡報引擎 (Auto Presentation Deck Generator)
+        function buildPresentationSlides() {
+            const slides = [];
+            const todayStr = getRelativeDate(0);
+
+            let totalTasks = 0;
+            let progressSum = 0;
+            const allOverdueItems = [];
+
+            appState.projects.forEach(p => {
+                (p.tasks || []).forEach(t => {
+                    totalTasks++;
+                    progressSum += Number(t.progress || 0);
+                    const od = getOverdueDays(t.dueDate, t.completed);
+                    if (od > 0) {
+                        allOverdueItems.push({
+                            modelName: p.modelName,
+                            taskName: t.name,
+                            assignee: t.assignee,
+                            dueDate: t.dueDate,
+                            overdueDays: od,
+                            progress: t.progress
+                        });
+                    }
+                });
+            });
+
+            const overallAvg = totalTasks > 0 ? Math.round(progressSum / totalTasks) : 0;
+
+            // 投影片第 1 頁：部門總體現況總覽
+            slides.push(`
+            <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden text-slate-800">
+                <div class="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 px-6 sm:px-8 py-6 sm:py-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <span class="inline-block text-[11px] sm:text-xs font-bold tracking-wider uppercase text-indigo-300 bg-indigo-500/20 border border-indigo-400/30 px-3 py-1 rounded-full mb-2">WEEKLY EXECUTIVE SUMMARY</span>
+                        <h2 class="text-xl sm:text-3xl font-bold tracking-tight">部門機種與專案進度總覽</h2>
+                    </div>
+                    <div class="text-left sm:text-right text-xs text-slate-300 space-y-1">
+                        <p>彙報日期：<strong class="text-white font-mono">${todayStr}</strong></p>
+                        <p>製表人：<strong class="text-white">${escapeHtml(currentOperator)}</strong></p>
+                    </div>
+                </div>
+
+                <div class="p-5 sm:p-8 space-y-5 sm:space-y-6">
+                    <div class="grid grid-cols-3 gap-2.5 sm:gap-4">
+                        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-4 text-center">
+                            <p class="text-[11px] sm:text-xs font-semibold text-slate-500">追蹤機種專案</p>
+                            <p class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">${appState.projects.length} <span class="text-xs sm:text-sm font-normal text-slate-500">案</span></p>
+                        </div>
+                        <div class="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3 sm:p-4 text-center">
+                            <p class="text-[11px] sm:text-xs font-semibold text-indigo-700">部門整體進度</p>
+                            <p class="text-2xl sm:text-3xl font-extrabold text-indigo-700 mt-1">${overallAvg}%</p>
+                        </div>
+                        <div class="${allOverdueItems.length > 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'} border rounded-2xl p-3 sm:p-4 text-center">
+                            <p class="text-[11px] sm:text-xs font-semibold ${allOverdueItems.length > 0 ? 'text-rose-700' : 'text-emerald-700'}">逾期警示項目</p>
+                            <p class="text-2xl sm:text-3xl font-extrabold ${allOverdueItems.length > 0 ? 'text-rose-600' : 'text-emerald-600'} mt-1">${allOverdueItems.length} <span class="text-xs sm:text-sm font-normal">項</span></p>
+                        </div>
+                    </div>
+
+                    <div class="rounded-2xl border-2 ${allOverdueItems.length > 0 ? 'border-rose-300 bg-rose-50/50' : 'border-emerald-300 bg-emerald-50/50'} p-4 sm:p-5 space-y-3">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-md text-xs font-bold text-white ${allOverdueItems.length > 0 ? 'bg-rose-600' : 'bg-emerald-600'}">HIGHLIGHT 重點關注</span>
+                            <h3 class="text-sm font-bold text-slate-900">${allOverdueItems.length > 0 ? '最高優先級：已逾期 (Delay) 需立即介入項目' : '目前所有追蹤項目均如期推進中'}</h3>
+                        </div>
+                        ${allOverdueItems.length > 0 ? `
+                            <ul class="space-y-2">
+                                ${allOverdueItems.map(item => `
+                                    <li class="bg-white border border-rose-200 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                        <div>
+                                            <span class="font-bold text-rose-700">[${escapeHtml(item.modelName)}]</span>
+                                            <span class="font-semibold text-slate-800 ml-1">${escapeHtml(item.taskName)}</span>
+                                        </div>
+                                        <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                                            <span class="text-slate-600">負責人：<strong>${escapeHtml(item.assignee)}</strong></span>
+                                            <span class="font-bold text-rose-600 bg-rose-100 px-2 py-0.5 rounded-full">逾期 ${item.overdueDays} 天 (進度 ${item.progress}%)</span>
+                                        </div>
+                                    </li>
+                                `).join('')}
+                            </ul>
+                        ` : `<p class="text-xs text-emerald-800">各機種排程控管正常，請持續追蹤本週即將到期節點。</p>`}
+                    </div>
+
+                    <div class="space-y-2.5">
+                        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">各機種專案進度一覽</h4>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            ${appState.projects.map(p => {
+                                const tasks = p.tasks || [];
+                                const avg = tasks.length > 0 ? Math.round(tasks.reduce((s, t) => s + Number(t.progress || 0), 0) / tasks.length) : 0;
+                                const delayCnt = tasks.filter(t => getOverdueDays(t.dueDate, t.completed) > 0).length;
+                                return `
+                                <div class="border border-slate-200 rounded-xl p-3.5 bg-white flex items-center justify-between gap-3">
+                                    <div class="min-w-0">
+                                        <p class="text-xs font-bold text-slate-900 truncate">${escapeHtml(p.modelName)}</p>
+                                        <p class="text-[11px] text-slate-500 truncate">${escapeHtml(p.projectName)} • 負責人：${escapeHtml(p.owner)}</p>
+                                    </div>
+                                    <div class="text-right shrink-0">
+                                        <span class="text-sm font-extrabold ${delayCnt > 0 ? 'text-rose-600' : 'text-indigo-600'}">${avg}%</span>
+                                        ${delayCnt > 0 ? `<p class="text-[10px] font-bold text-rose-600">${delayCnt} 項逾期</p>` : `<p class="text-[10px] text-emerald-600">進度正常</p>`}
+                                    </div>
+                                </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            `);
+
+            // 投影片第 2 ~ N 頁：每個機種專案獨立深度簡報頁
+            appState.projects.forEach((proj, idx) => {
+                const tasks = proj.tasks || [];
+                const projAvg = tasks.length > 0
+                    ? Math.round(tasks.reduce((s, t) => s + Number(t.progress || 0), 0) / tasks.length)
+                    : 0;
+
+                const highlights = [];
+                tasks.forEach(t => {
+                    const od = getOverdueDays(t.dueDate, t.completed);
+                    const daysLeft = getDaysUntilDue(t.dueDate);
+                    if (od > 0) {
+                        highlights.push({
+                            type: 'danger',
+                            tag: `逾期 ${od} 天`,
+                            text: `「${t.name}」原定 ${t.dueDate} 完成（目前 ${t.progress}%，負責人：${t.assignee}）`
+                        });
+                    } else if (!t.completed && daysLeft >= 0 && daysLeft <= 3) {
+                        highlights.push({
+                            type: 'warning',
+                            tag: daysLeft === 0 ? '今日到期' : `${daysLeft} 天內到期`,
+                            text: `「${t.name}」將於 ${t.dueDate} 到期（目前進度 ${t.progress}%）`
+                        });
+                    }
+                });
+
+                const latestLog = appState.history.find(h => h.projectId === proj.id);
+                if (latestLog) {
+                    highlights.push({
+                        type: 'info',
+                        tag: '最新動態',
+                        text: `${latestLog.operator} 更新「${latestLog.taskName}」：${latestLog.detail}`
+                    });
+                }
+
+                slides.push(`
+                <div class="bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden text-slate-800">
+                    <div class="bg-slate-900 px-6 sm:px-8 py-5 sm:py-6 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div>
+                            <div class="flex flex-wrap items-center gap-2 mb-1.5">
+                                <span class="text-xs font-mono font-bold text-indigo-300 bg-indigo-950 border border-indigo-700 px-2.5 py-0.5 rounded-md">PROJECT #${idx + 1} • ${escapeHtml(proj.id)}</span>
+                                <span class="text-xs text-slate-300">負責人：${escapeHtml(proj.owner)}</span>
+                            </div>
+                            <h2 class="text-lg sm:text-2xl font-bold">${escapeHtml(proj.modelName)}</h2>
+                            <p class="text-xs text-slate-400 mt-0.5">階段目標：${escapeHtml(proj.projectName)}</p>
+                        </div>
+                        <div class="bg-slate-800/90 border border-slate-700 rounded-2xl px-4 sm:px-5 py-2.5 sm:py-3 flex sm:block items-center justify-between shrink-0">
+                            <p class="text-[11px] text-slate-400">機種整體完成率</p>
+                            <p class="text-xl sm:text-2xl font-extrabold text-indigo-400">${projAvg}%</p>
+                        </div>
+                    </div>
+
+                    <div class="p-5 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+                        <div class="lg:col-span-5 bg-amber-50/60 border-2 border-amber-200/80 rounded-2xl p-4 sm:p-5 space-y-3.5">
+                            <div class="flex items-center gap-2 border-b border-amber-200/80 pb-2.5">
+                                <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                                <h3 class="text-sm font-bold text-slate-900">關鍵重點高亮 (Key Highlights)</h3>
+                            </div>
+                            ${highlights.length > 0 ? `
+                                <div class="space-y-2.5">
+                                    ${highlights.map(h => {
+                                        let badgeCls = 'bg-indigo-600 text-white';
+                                        let boxCls = 'bg-white border-indigo-100';
+                                        if (h.type === 'danger') { badgeCls = 'bg-rose-600 text-white'; boxCls = 'bg-rose-50/90 border-rose-200'; }
+                                        if (h.type === 'warning') { badgeCls = 'bg-amber-500 text-white'; boxCls = 'bg-amber-50/90 border-amber-200'; }
+                                        return `
+                                        <div class="p-3 rounded-xl border ${boxCls} space-y-1">
+                                            <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded ${badgeCls}">${escapeHtml(h.tag)}</span>
+                                            <p class="text-xs text-slate-800 leading-relaxed font-medium">${escapeHtml(h.text)}</p>
+                                        </div>
+                                        `;
+                                    }).join('')}
+                                </div>
+                            ` : `<p class="text-xs text-slate-500">本機種目前無特殊異常或近期異動紀錄。</p>`}
+                        </div>
+
+                        <div class="lg:col-span-7 space-y-3">
+                            <h3 class="text-sm font-bold text-slate-900 flex items-center justify-between">
+                                <span>工作項目執行現況</span>
+                                <span class="text-xs font-normal text-slate-500">共 ${tasks.length} 項</span>
+                            </h3>
+                            <div class="space-y-2.5">
+                                ${tasks.map(t => {
+                                    const od = getOverdueDays(t.dueDate, t.completed);
+                                    return `
+                                    <div class="border ${od > 0 ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200 bg-slate-50/50'} rounded-xl p-3.5 space-y-2">
+                                        <div class="flex items-start justify-between gap-2">
+                                            <p class="text-xs font-bold text-slate-800">${escapeHtml(t.name)}</p>
+                                            <span class="text-[11px] font-bold shrink-0 ${t.completed ? 'text-emerald-600' : (od > 0 ? 'text-rose-600' : 'text-indigo-600')}">
+                                                ${t.completed ? '已完成 100%' : `${t.progress}%`}
+                                            </span>
+                                        </div>
+                                        <div class="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                            <div class="h-full ${t.completed ? 'bg-emerald-500' : (od > 0 ? 'bg-rose-500' : 'bg-indigo-600')}" style="width: ${t.progress}%"></div>
+                                        </div>
+                                        <div class="flex items-center justify-between text-[11px] text-slate-500">
+                                            <span>執行人：${escapeHtml(t.assignee)}</span>
+                                            <span class="font-mono ${od > 0 ? 'text-rose-600 font-bold' : ''}">預計完成：${escapeHtml(t.dueDate)}${od > 0 ? ` (逾期${od}天)` : ''}</span>
+                                        </div>
+                                    </div>
+                                    `;
+                                }).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                `);
+            });
+
+            return slides;
+        }
+
+        window.openPresentationMode = function() {
+            try {
+                if (!appState || !Array.isArray(appState.projects) || appState.projects.length === 0) {
+                    showToast('目前尚無專案資料可供生成簡報', 'warning');
+                    return;
+                }
+                generatedSlides = buildPresentationSlides();
+                currentSlideIndex = 0;
+
+                const overlay = document.getElementById('presentationOverlay');
+                overlay.classList.remove('hidden');
+                overlay.classList.add('flex');
+                document.body.style.overflow = 'hidden';
+
+                renderCurrentSlide();
+            } catch (err) {
+                console.error('生成簡報發生錯誤:', err);
+                showToast('生成簡報時發生錯誤：' + err.message, 'error');
+            }
+        };
+
+        window.closePresentationMode = function() {
+            const overlay = document.getElementById('presentationOverlay');
+            overlay.classList.add('hidden');
+            overlay.classList.remove('flex');
+            document.body.style.overflow = '';
+        };
+
+        function renderCurrentSlide() {
+            const stage = document.getElementById('slideStage');
+            const indicator = document.getElementById('slideIndicator');
+            const dots = document.getElementById('slideDotsContainer');
+            const btnPrev = document.getElementById('btnPrevSlide');
+            const btnNext = document.getElementById('btnNextSlide');
+
+            stage.innerHTML = generatedSlides[currentSlideIndex];
+            indicator.textContent = `${currentSlideIndex + 1} / ${generatedSlides.length}`;
+            btnPrev.disabled = currentSlideIndex === 0;
+            btnNext.disabled = currentSlideIndex === generatedSlides.length - 1;
+
+            dots.innerHTML = generatedSlides.map((_, i) => `
+                <button type="button" onclick="goToSlide(${i})" class="h-2 rounded-full transition-all ${i === currentSlideIndex ? 'w-8 bg-indigo-500' : 'w-2 bg-slate-600 hover:bg-slate-400'}"></button>
+            `).join('');
+
+            refreshIcons();
+        }
+
+        window.prevSlide = function() {
+            if (currentSlideIndex > 0) {
+                currentSlideIndex--;
+                renderCurrentSlide();
+            }
+        };
+
+        window.nextSlide = function() {
+            if (currentSlideIndex < generatedSlides.length - 1) {
+                currentSlideIndex++;
+                renderCurrentSlide();
+            }
+        };
+
+        window.goToSlide = function(idx) {
+            currentSlideIndex = idx;
+            renderCurrentSlide();
+        };
+
+        window.printPresentation = function() {
+            const stage = document.getElementById('slideStage');
+            const backup = stage.innerHTML;
+            stage.innerHTML = generatedSlides.map(s => `<div class="print-slide-page">${s}</div>`).join('');
+            refreshIcons();
+            setTimeout(() => {
+                window.print();
+                stage.innerHTML = backup;
+                refreshIcons();
+            }, 250);
+        };
+
+        // 簡報模式手機左右滑動手勢偵測
+        let touchStartX = 0;
+        let touchEndX = 0;
+        const touchArea = document.getElementById('slideTouchArea');
+        if (touchArea) {
+            touchArea.addEventListener('touchstart', (e) => {
+                touchStartX = e.changedTouches[0].screenX;
+            }, { passive: true });
+            touchArea.addEventListener('touchend', (e) => {
+                touchEndX = e.changedTouches[0].screenX;
+                const diff = touchStartX - touchEndX;
+                if (Math.abs(diff) > 50) {
+                    if (diff > 0) nextSlide();
+                    else prevSlide();
+                }
+            }, { passive: true });
+        }
+
+        // 鍵盤方向鍵切換投影片與 ESC 退出
+        window.addEventListener('keydown', (e) => {
+            const overlay = document.getElementById('presentationOverlay');
+            if (!overlay || overlay.classList.contains('hidden')) return;
+            if (e.key === 'ArrowRight' || e.key === 'PageDown') nextSlide();
+            if (e.key === 'ArrowLeft' || e.key === 'PageUp') prevSlide();
+            if (e.key === 'Escape') closePresentationMode();
+        });
+
+        // 輔助函式 (XSS 防護、Toast 提示、圖示重繪)
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            let bgClass = 'bg-slate-900 text-white';
+            if (type === 'success') bgClass = 'bg-emerald-600 text-white';
+            if (type === 'warning') bgClass = 'bg-amber-600 text-white';
+            if (type === 'error') bgClass = 'bg-rose-600 text-white';
+
+            toast.className = `${bgClass} text-xs font-semibold px-4 py-3 rounded-xl shadow-lg transition-all duration-300 transform translate-y-2 opacity-0`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function refreshIcons() {
+            if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+                lucide.createIcons();
+            }
+        }
+
+        function refreshAllUI() {
+            updateKpiCards();
+            renderProjectsList();
+            renderHistoryLogs();
+            refreshIcons();
+        }
+
+        // 啟動應用程式並連接 Google 試算表資料庫
+        window.addEventListener('DOMContentLoaded', () => {
+            initCloudDatabase();
+        });
+    </script>
+</body>
+</html>
